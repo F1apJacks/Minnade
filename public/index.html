@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Minnnade - みんなで日程調整</title>
+  <link rel="stylesheet" href="/css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="container header-inner">
+      <a href="/" class="brand" id="brandLink">
+        <span class="brand-icon">📅</span>
+        <span class="brand-name">Minnnade</span>
+        <span class="brand-tag">みんなで日程調整</span>
+      </a>
+      <nav class="header-nav">
+        <a href="/" class="btn btn-ghost btn-sm" id="navNewEvent">＋ 新しく作る</a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container main-content">
+    <!-- トースト通知 -->
+    <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+    <!-- ===== イベント作成ビュー ===== -->
+    <section id="createView" class="view hidden">
+      <div class="hero-banner">
+        <h1>サクッと、みんなで日程調整。</h1>
+        <p>日程の幅を選ぶだけ。なぞって入力・先着×ロックでスマートに候補日を絞り込めます。</p>
+      </div>
+
+      <div class="card create-card">
+        <h2>新しい日程調整を作成</h2>
+        <form id="createEventForm">
+          <div class="form-group">
+            <label for="eventTitle">イベント名 <span class="required">*</span></label>
+            <input type="text" id="eventTitle" required maxlength="80" placeholder="例：プロジェクト打ち上げ、定例MTG" />
+          </div>
+
+          <div class="form-group">
+            <label for="eventDesc">メモ・補足（任意）</label>
+            <textarea id="eventDesc" rows="2" maxlength="500" placeholder="場所や所要時間、オンラインURLなど"></textarea>
+          </div>
+
+          <div class="form-row">
+            <div class="form-group">
+              <label for="startDate">開始日（日程の幅） <span class="required">*</span></label>
+              <input type="date" id="startDate" required />
+            </div>
+            <div class="form-group">
+              <label for="endDate">終了日（日程の幅） <span class="required">*</span></label>
+              <input type="date" id="endDate" required />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>調整スタイル</label>
+            <div class="mode-selector">
+              <label class="mode-option">
+                <input type="radio" name="eventMode" value="date" checked />
+                <div class="mode-card">
+                  <strong>📆 日付のみ（調整さん風）</strong>
+                  <span>1日単位で ○・△・× を回答</span>
+                </div>
+              </label>
+              <label class="mode-option">
+                <input type="radio" name="eventMode" value="time" />
+                <div class="mode-card">
+                  <strong>⏰ 時間帯つき（とんとん風）</strong>
+                  <span>日付×時間枠のグリッドでなぞり回答</span>
+                </div>
+              </label>
+            </div>
+          </div>
+
+          <div id="timeSlotConfig" class="form-group time-config hidden">
+            <label>時間帯の設定</label>
+            <div class="preset-row">
+              <button type="button" class="btn btn-outline btn-xs preset-btn" data-preset="daytime">日中 (9:00〜18:00)</button>
+              <button type="button" class="btn btn-outline btn-xs preset-btn" data-preset="evening">夜 (18:00〜22:00)</button>
+              <button type="button" class="btn btn-outline btn-xs preset-btn" data-preset="allday">終日 (9:00〜22:00)</button>
+              <button type="button" class="btn btn-outline btn-xs preset-btn" data-preset="blocks">午前 / 午後 / 夜</button>
+            </div>
+            <div id="timeSlotChips" class="chip-list"></div>
+            <div class="add-time-row">
+              <input type="text" id="customTimeInput" placeholder="例: 22:30 や 深夜" maxlength="20" />
+              <button type="button" id="addTimeBtn" class="btn btn-secondary btn-sm">追加</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label>候補日のプレビュー <small class="muted">（クリックで特定の日を除外できます）</small></label>
+            <div id="datePreviewList" class="date-preview-list"></div>
+          </div>
+
+          <div class="form-actions">
+            <button type="submit" class="btn btn-primary btn-lg" id="createSubmitBtn">
+              日程調整ページを作成する
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <div class="card recent-card" id="recentEventsCard">
+        <h3>最近作成されたイベント</h3>
+        <div id="recentEventsList" class="recent-list">
+          <p class="muted">読み込み中...</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== イベント詳細・回答ビュー ===== -->
+    <section id="eventView" class="view hidden">
+      <div class="card event-header-card">
+        <div class="event-header-top">
+          <div>
+            <div class="event-badges">
+              <span class="badge badge-mode" id="evModeBadge">日付調整</span>
+              <span class="badge badge-total" id="evTotalBadge">回答者: 0名</span>
+            </div>
+            <h1 id="evTitle">読み込み中...</h1>
+            <p id="evDesc" class="event-desc hidden"></p>
+            <p class="event-range muted" id="evRange"></p>
+          </div>
+          <div class="share-box">
+            <button type="button" id="copyUrlBtn" class="btn btn-outline btn-sm">🔗 URLをコピー</button>
+            <a href="#respondSection" class="btn btn-primary btn-sm" id="jumpRespondBtn">✏️ 出欠を入力する</a>
+          </div>
+        </div>
+
+        <!-- ベスト候補サマリー -->
+        <div id="bestSlotsBanner" class="best-banner hidden">
+          <div class="best-banner-title">✨ トータルで行ける人数が多いおすすめ候補</div>
+          <div id="bestSlotsList" class="best-slots-list"></div>
+        </div>
+      </div>
+
+      <!-- みんなの回答状況・集計テーブル -->
+      <div class="card summary-card">
+        <div class="card-header-row">
+          <h2>みんなの回答状況 <span class="total-inline" id="evTotalInline">（全0名）</span></h2>
+          <div class="legend">
+            <span class="legend-item"><span class="sym sym-o">○</span> 行ける</span>
+            <span class="legend-item"><span class="sym sym-d">△</span> 調整可</span>
+            <span class="legend-item"><span class="sym sym-x">×</span> 無理（他者選択不可）</span>
+            <span class="legend-item"><span class="best-dot">★</span> 最多候補</span>
+          </div>
+        </div>
+
+        <div id="summaryTableWrap" class="table-scroll"></div>
+
+        <!-- 参加者リスト（編集ボタン付き） -->
+        <div id="participantsBar" class="participants-bar">
+          <h3>回答済みの参加者（クリックで編集）</h3>
+          <div id="participantsList" class="participants-chips"></div>
+        </div>
+      </div>
+
+      <!-- 回答入力・編集フォーム -->
+      <div class="card respond-card" id="respondSection">
+        <div class="card-header-row">
+          <h2 id="respondFormTitle">出欠を回答する</h2>
+          <button type="button" id="cancelEditBtn" class="btn btn-ghost btn-sm hidden">新規回答に戻る</button>
+        </div>
+
+        <div class="lock-notice">
+          🔒 <strong>先着×ルール：</strong> 既に他の参加者が <strong>×</strong> を選択している日程・時間帯は選択できません。
+        </div>
+
+        <form id="respondForm">
+          <div class="form-row">
+            <div class="form-group">
+              <label for="partName">氏名 <span class="required">*</span></label>
+              <input type="text" id="partName" required maxlength="40" placeholder="例：山田 太郎" />
+            </div>
+            <div class="form-group">
+              <label for="partPassword">編集パスワード <span class="required">*</span></label>
+              <input type="password" id="partPassword" required maxlength="40" placeholder="あとから編集・削除するためのパスワード" />
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="partComment">ひとことメモ（任意）</label>
+            <input type="text" id="partComment" maxlength="120" placeholder="例：19時以降なら参加できます！" />
+          </div>
+
+          <!-- ブラシ・なぞり入力ツールバー -->
+          <div class="brush-toolbar">
+            <div class="brush-label">
+              <span>入力する記号を選んで<strong>クリック＆ドラッグ（スマホはなぞる）</strong>で連続変更できます：</span>
+            </div>
+            <div class="brush-buttons" role="group" aria-label="回答記号ブラシ">
+              <button type="button" class="brush-btn active" data-val="o">
+                <span class="sym sym-o">○</span> 行ける
+              </button>
+              <button type="button" class="brush-btn" data-val="d">
+                <span class="sym sym-d">△</span> 調整可
+              </button>
+              <button type="button" class="brush-btn" data-val="x">
+                <span class="sym sym-x">×</span> 無理
+              </button>
+              <button type="button" class="brush-btn" data-val="">
+                <span class="sym sym-none">－</span> クリア
+              </button>
+            </div>
+            <div class="bulk-buttons">
+              <button type="button" id="fillAllOkBtn" class="btn btn-outline btn-xs">選択可能をすべて ○</button>
+              <button type="button" id="clearAllBtn" class="btn btn-outline btn-xs">すべてクリア</button>
+            </div>
+          </div>
+
+          <!-- ドラッグ・タッチなぞり対応の入力グリッド -->
+          <div id="inputGridWrap" class="input-grid-wrap"></div>
+
+          <div class="form-actions respond-actions">
+            <button type="submit" class="btn btn-primary btn-lg" id="submitResponseBtn">回答を登録する</button>
+            <button type="button" class="btn btn-danger btn-sm hidden" id="deleteResponseBtn">この回答を削除</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- エラー・404ビュー -->
+    <section id="notFoundView" class="view hidden">
+      <div class="card center-card">
+        <h2>イベントが見つかりません</h2>
+        <p class="muted">URLが正しいか確認するか、新しく日程調整を作成してください。</p>
+        <a href="/" class="btn btn-primary">トップへ戻る</a>
+      </div>
+    </section>
+  </main>
+
+  <!-- 編集パスワード確認モーダル -->
+  <div id="passwordModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card">
+      <h3 id="modalTitle">回答を編集</h3>
+      <p id="modalDesc" class="muted">設定した編集パスワードを入力してください。</p>
+      <form id="modalPasswordForm">
+        <div class="form-group">
+          <input type="password" id="modalPasswordInput" required placeholder="編集パスワード" autocomplete="current-password" />
+        </div>
+        <p id="modalError" class="error-text hidden"></p>
+        <div class="modal-actions">
+          <button type="button" id="modalCancelBtn" class="btn btn-ghost">キャンセル</button>
+          <button type="submit" class="btn btn-primary">ロック解除して編集</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <footer class="app-footer">
+    <div class="container">
+      <span>Minnnade — シンプルでスマートな日程調整</span>
+    </div>
+  </footer>
+
+  <script src="/js/app.js"></script>
+</body>
+</html>

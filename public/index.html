@@ -92,6 +92,10 @@
 
           <div class="sub-box">
             <label class="admin-label">管理者設定</label>
+            <div class="form-group">
+              <label for="adminPassword">管理者パスワード（あとから日程追加・設定変更する用） <span class="required">*</span></label>
+              <input type="password" id="adminPassword" required maxlength="40" placeholder="管理用のパスワードを設定" />
+            </div>
             <label class="checkbox-row">
               <input type="checkbox" id="lockNgByOthers" checked />
               <div>
@@ -122,6 +126,9 @@
             <h1 id="evTitle" class="ev-title">読み込み中...</h1>
             <p id="evDesc" class="ev-desc hidden"></p>
             <p id="evRange" class="ev-range"></p>
+          </div>
+          <div class="ev-actions">
+            <button type="button" id="openAdminBtn" class="btn btn-outline btn-sm">管理者設定</button>
           </div>
         </div>
 
@@ -205,6 +212,44 @@
         <div class="modal-actions">
           <button type="button" id="modalCancelBtn" class="btn btn-outline btn-sm">キャンセル</button>
           <button type="submit" class="btn btn-primary btn-sm">認証する</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- 管理者編集モーダル -->
+  <div id="adminModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
+    <div class="modal-card modal-card-wide">
+      <h3>管理者設定・日程の編集</h3>
+      <form id="adminEditForm" class="stack">
+        <div class="form-group">
+          <label for="adminEditTitle">イベント名 <span class="required">*</span></label>
+          <input type="text" id="adminEditTitle" required maxlength="80" />
+        </div>
+        <div class="form-group">
+          <label for="adminEditDesc">メモ・補足</label>
+          <textarea id="adminEditDesc" rows="2" maxlength="500"></textarea>
+        </div>
+        <div class="form-group">
+          <label>候補日の追加・削除</label>
+          <div id="adminDateChips" class="chip-list"></div>
+          <div class="add-time-row">
+            <input type="date" id="adminAddDateInput" />
+            <button type="button" id="adminAddDateBtn" class="btn btn-outline btn-sm">日付を追加</button>
+          </div>
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="adminEditLock" />
+          <div>
+            <strong>他の人が「×」を選択した枠を入力不可にする</strong>
+          </div>
+        </label>
+        <div class="modal-actions modal-actions-between">
+          <button type="button" id="adminDeleteEventBtn" class="btn btn-danger btn-sm">イベントを削除</button>
+          <div class="modal-actions-right">
+            <button type="button" id="adminCancelBtn" class="btn btn-outline btn-sm">閉じる</button>
+            <button type="submit" class="btn btn-primary btn-sm">設定を保存</button>
+          </div>
         </div>
       </form>
     </div>

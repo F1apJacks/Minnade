@@ -10,6 +10,8 @@ CREATE TABLE IF NOT EXISTS events (
   time_slots_json TEXT NOT NULL DEFAULT '[]',
   slots_json TEXT NOT NULL DEFAULT '[]',
   lock_ng_by_others INTEGER NOT NULL DEFAULT 1,
+  admin_password_hash TEXT,
+  admin_salt TEXT,
   created_at TEXT NOT NULL
 );
 

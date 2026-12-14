@@ -3,10 +3,17 @@ let schemaMigrated = false;
 
 async function ensureSchema(db) {
   if (schemaMigrated) return;
-  try {
-    await db.prepare('ALTER TABLE events ADD COLUMN lock_ng_by_others INTEGER NOT NULL DEFAULT 1').run();
-  } catch {
-    // 既にカラムが存在する場合は無視
+  const alters = [
+    'ALTER TABLE events ADD COLUMN lock_ng_by_others INTEGER NOT NULL DEFAULT 1',
+    'ALTER TABLE events ADD COLUMN admin_password_hash TEXT',
+    'ALTER TABLE events ADD COLUMN admin_salt TEXT'
+  ];
+  for (const sql of alters) {
+    try {
+      await db.prepare(sql).run();
+    } catch {
+      // 既にカラムが存在する場合は無視
+    }
   }
   schemaMigrated = true;
 }
@@ -68,6 +75,25 @@ function formatUtcIsoDate(dt) {
   const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
   const d = String(dt.getUTCDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+function buildSlotsFromDatesAndTimes(isoDates, mode, timeSlots) {
+  const uniqueDates = Array.from(new Set(isoDates)).sort();
+  const slots = [];
+  for (const iso of uniqueDates) {
+    const dt = parseIsoDateUtc(iso);
+    if (!dt) continue;
+    const dow = DAY_OF_WEEK_JA[dt.getUTCDay()];
+    const displayDate = `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}(${dow})`;
+    if (mode === 'date') {
+      slots.push({ id: iso, date: iso, timeLabel: null, displayDate });
+    } else {
+      for (const ts of timeSlots) {
+        slots.push({ id: `${iso}T${ts}`, date: iso, timeLabel: ts, displayDate });
+      }
+    }
+  }
+  return { uniqueDates, slots };
 }
 
 function buildEventDetailDto(eventRow, participantRows) {
@@ -156,6 +182,7 @@ function buildEventDetailDto(eventRow, participantRows) {
     endDate: eventRow.end_date,
     mode: eventRow.mode,
     lockNgByOthers,
+    hasAdminPassword: Boolean(eventRow.admin_password_hash),
     timeSlots,
     slots,
     participants,
@@ -188,6 +215,13 @@ function getSlotsLockedByNg(participantRows, excludeParticipantId = null) {
   return locked;
 }
 
+async function verifyAdminPassword(eventRow, password) {
+  if (!eventRow.admin_password_hash) return true; // 旧イベント互換
+  if (!password) return false;
+  const actual = await hashPassword(password, eventRow.admin_salt || '');
+  return timingSafeEqual(actual, eventRow.admin_password_hash);
+}
+
 async function handleApi(request, env, url) {
   const db = env.DB;
   await ensureSchema(db);
@@ -206,6 +240,9 @@ async function handleApi(request, env, url) {
 
     const title = (body.title || '').trim();
     if (!title) return jsonResponse({ error: 'イベント名を入力してください。' }, 400);
+
+    const adminPassword = body.adminPassword || '';
+    if (!adminPassword) return jsonResponse({ error: '管理者パスワードを設定してください。' }, 400);
 
     const startDt = parseIsoDateUtc(body.startDate);
     const endDt = parseIsoDateUtc(body.endDate);
@@ -232,35 +269,14 @@ async function handleApi(request, env, url) {
     }
 
     const excluded = new Set(body.excludedDates || []);
-    const slots = [];
-
+    const isoDates = [];
     for (let i = 0; i < dayCount; i++) {
       const dt = new Date(startDt.getTime() + i * 86400000);
       const iso = formatUtcIsoDate(dt);
-      if (excluded.has(iso)) continue;
-
-      const dow = DAY_OF_WEEK_JA[dt.getUTCDay()];
-      const displayDate = `${dt.getUTCMonth() + 1}/${dt.getUTCDate()}(${dow})`;
-
-      if (mode === 'date') {
-        slots.push({
-          id: iso,
-          date: iso,
-          timeLabel: null,
-          displayDate
-        });
-      } else {
-        for (const ts of timeSlots) {
-          slots.push({
-            id: `${iso}T${ts}`,
-            date: iso,
-            timeLabel: ts,
-            displayDate
-          });
-        }
-      }
+      if (!excluded.has(iso)) isoDates.push(iso);
     }
 
+    const { slots } = buildSlotsFromDatesAndTimes(isoDates, mode, timeSlots);
     if (slots.length === 0) {
       return jsonResponse({ error: '有効な候補日程が1つもありません。' }, 400);
     }
@@ -268,11 +284,13 @@ async function handleApi(request, env, url) {
     const id = generateShortId(8);
     const createdAt = new Date().toISOString();
     const desc = body.description && body.description.trim() ? body.description.trim() : null;
+    const adminSalt = generateSalt();
+    const adminHash = await hashPassword(adminPassword, adminSalt);
 
     await db
       .prepare(
-        `INSERT INTO events (id, title, description, start_date, end_date, mode, time_slots_json, slots_json, lock_ng_by_others, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO events (id, title, description, start_date, end_date, mode, time_slots_json, slots_json, lock_ng_by_others, admin_password_hash, admin_salt, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         id,
@@ -284,6 +302,8 @@ async function handleApi(request, env, url) {
         JSON.stringify(timeSlots),
         JSON.stringify(slots),
         lockNgByOthers,
+        adminHash,
+        adminSalt,
         createdAt
       )
       .run();
@@ -292,11 +312,106 @@ async function handleApi(request, env, url) {
     return jsonResponse(detail, 201);
   }
 
-  // Match /api/events/:id
+  // GET /api/events/:id
   const eventMatch = path.match(/^\/api\/events\/([a-zA-Z0-9_-]+)$/);
   if (method === 'GET' && eventMatch) {
     const detail = await fetchEventDetail(db, eventMatch[1]);
     if (!detail) return jsonResponse({ error: 'イベントが見つかりませんでした。' }, 404);
+    return jsonResponse(detail);
+  }
+
+  // POST /api/events/:id/admin/verify
+  const adminVerifyMatch = path.match(/^\/api\/events\/([a-zA-Z0-9_-]+)\/admin\/verify$/);
+  if (method === 'POST' && adminVerifyMatch) {
+    const eventRow = await db.prepare('SELECT * FROM events WHERE id = ?').bind(adminVerifyMatch[1]).first();
+    if (!eventRow) return jsonResponse({ error: 'イベントが見つかりません。' }, 404);
+
+    let body = {};
+    try {
+      body = await request.json();
+    } catch {}
+
+    const ok = await verifyAdminPassword(eventRow, body.password || '');
+    if (!ok) return jsonResponse({ error: '管理者パスワードが正しくありません。' }, 403);
+    return jsonResponse({ valid: true });
+  }
+
+  // PUT or DELETE /api/events/:id/admin
+  const adminMatch = path.match(/^\/api\/events\/([a-zA-Z0-9_-]+)\/admin$/);
+  if (adminMatch && (method === 'PUT' || method === 'DELETE')) {
+    const eventId = adminMatch[1];
+    const eventRow = await db.prepare('SELECT * FROM events WHERE id = ?').bind(eventId).first();
+    if (!eventRow) return jsonResponse({ error: 'イベントが見つかりません。' }, 404);
+
+    if (method === 'DELETE') {
+      const password = url.searchParams.get('password') || '';
+      const ok = await verifyAdminPassword(eventRow, password);
+      if (!ok) return jsonResponse({ error: '管理者パスワードが正しくありません。' }, 403);
+
+      await db.prepare('DELETE FROM participants WHERE event_id = ?').bind(eventId).run();
+      await db.prepare('DELETE FROM events WHERE id = ?').bind(eventId).run();
+      return jsonResponse({ deleted: true });
+    }
+
+    let body;
+    try {
+      body = await request.json();
+    } catch {
+      return jsonResponse({ error: 'リクエスト形式が不正です。' }, 400);
+    }
+
+    const ok = await verifyAdminPassword(eventRow, body.password || '');
+    if (!ok) return jsonResponse({ error: '管理者パスワードが正しくありません。' }, 403);
+
+    const title = (body.title || '').trim();
+    if (!title) return jsonResponse({ error: 'イベント名を入力してください。' }, 400);
+
+    const desc = body.description && body.description.trim() ? body.description.trim() : null;
+    const lockNgByOthers = body.lockNgByOthers === false ? 0 : 1;
+    const mode = eventRow.mode;
+    const existingTimeSlots = JSON.parse(eventRow.time_slots_json || '[]');
+    const timeSlots = Array.isArray(body.timeSlots) && body.timeSlots.length > 0
+      ? Array.from(new Set(body.timeSlots.map((t) => String(t).trim()).filter(Boolean)))
+      : existingTimeSlots;
+
+    const rawDates = Array.isArray(body.dates) ? body.dates : [];
+    const { uniqueDates, slots } = buildSlotsFromDatesAndTimes(rawDates, mode, timeSlots);
+    if (slots.length === 0) {
+      return jsonResponse({ error: '1つ以上の有効な日程を残してください。' }, 400);
+    }
+
+    const startDate = uniqueDates[0];
+    const endDate = uniqueDates[uniqueDates.length - 1];
+
+    // もし旧イベントで管理者パスワード未設定だった場合、今回入力があれば保存
+    let adminHash = eventRow.admin_password_hash;
+    let adminSalt = eventRow.admin_salt;
+    if (!adminHash && body.newAdminPassword) {
+      adminSalt = generateSalt();
+      adminHash = await hashPassword(body.newAdminPassword, adminSalt);
+    }
+
+    await db
+      .prepare(
+        `UPDATE events
+         SET title = ?, description = ?, start_date = ?, end_date = ?, time_slots_json = ?, slots_json = ?, lock_ng_by_others = ?, admin_password_hash = ?, admin_salt = ?
+         WHERE id = ?`
+      )
+      .bind(
+        title,
+        desc,
+        startDate,
+        endDate,
+        JSON.stringify(timeSlots),
+        JSON.stringify(slots),
+        lockNgByOthers,
+        adminHash || null,
+        adminSalt || null,
+        eventId
+      )
+      .run();
+
+    const detail = await fetchEventDetail(db, eventId);
     return jsonResponse(detail);
   }
 

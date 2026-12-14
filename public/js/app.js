@@ -7,6 +7,8 @@
   let draftAnswers = {};
   let editingParticipantId = null;
   let verifiedPassword = null;
+  let verifiedAdminPassword = null;
+  let adminDraftDates = [];
 
   // Drag / Touch swipe state for table
   let isDragging = false;
@@ -232,7 +234,8 @@
         endDate,
         mode,
         timeSlots: mode === 'time' ? timeSlots : [],
-        lockNgByOthers: $('lockNgByOthers').checked
+        lockNgByOthers: $('lockNgByOthers').checked,
+        adminPassword: $('adminPassword').value
       };
 
       const btn = $('createSubmitBtn');
@@ -515,6 +518,138 @@
 
     $('modalCancelBtn').addEventListener('click', () => {
       $('passwordModal').classList.add('hidden');
+    });
+
+    // --- Admin Controls ---
+    function renderAdminDateChips() {
+      const wrap = $('adminDateChips');
+      wrap.innerHTML = '';
+      adminDraftDates.forEach((iso, idx) => {
+        const chip = document.createElement('span');
+        chip.className = 'time-chip';
+        chip.innerHTML = `${escapeHtml(iso)} <button type="button" aria-label="削除">×</button>`;
+        chip.querySelector('button').addEventListener('click', () => {
+          if (adminDraftDates.length <= 1) {
+            showToast('最低1つの日程が必要です。', true);
+            return;
+          }
+          adminDraftDates.splice(idx, 1);
+          renderAdminDateChips();
+        });
+        wrap.appendChild(chip);
+      });
+    }
+
+    function openAdminEditModal(adminPw) {
+      verifiedAdminPassword = adminPw;
+      $('adminEditTitle').value = currentEvent.title;
+      $('adminEditDesc').value = currentEvent.description || '';
+      $('adminEditLock').checked = Boolean(currentEvent.lockNgByOthers);
+      adminDraftDates = Array.from(new Set(currentEvent.slots.map((s) => s.date))).sort();
+      renderAdminDateChips();
+      $('adminModal').classList.remove('hidden');
+    }
+
+    $('openAdminBtn').addEventListener('click', () => {
+      if (!currentEvent) return;
+      if (!currentEvent.hasAdminPassword) {
+        openAdminEditModal('');
+        return;
+      }
+      const modal = $('passwordModal');
+      $('modalTitle').textContent = '管理者設定を開く';
+      $('modalPasswordInput').value = '';
+      $('modalError').classList.add('hidden');
+      modal.classList.remove('hidden');
+      $('modalPasswordInput').focus();
+
+      $('modalPasswordForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const pw = $('modalPasswordInput').value;
+        try {
+          const res = await fetch(`/api/events/${encodeURIComponent(currentEvent.id)}/admin/verify`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: pw })
+          });
+          const data = await res.json();
+          if (!res.ok) {
+            $('modalError').textContent = data.error || '管理者パスワードが正しくありません。';
+            $('modalError').classList.remove('hidden');
+            return;
+          }
+          modal.classList.add('hidden');
+          openAdminEditModal(pw);
+        } catch {
+          $('modalError').textContent = '通信エラーが発生しました。';
+          $('modalError').classList.remove('hidden');
+        }
+      };
+    });
+
+    $('adminAddDateBtn').addEventListener('click', () => {
+      const val = $('adminAddDateInput').value;
+      if (!val) return;
+      if (!adminDraftDates.includes(val)) {
+        adminDraftDates.push(val);
+        adminDraftDates.sort();
+        renderAdminDateChips();
+      }
+      $('adminAddDateInput').value = '';
+    });
+
+    $('adminCancelBtn').addEventListener('click', () => {
+      $('adminModal').classList.add('hidden');
+    });
+
+    $('adminEditForm').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!currentEvent) return;
+      try {
+        const res = await fetch(`/api/events/${encodeURIComponent(currentEvent.id)}/admin`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            password: verifiedAdminPassword || '',
+            title: $('adminEditTitle').value.trim(),
+            description: $('adminEditDesc').value.trim(),
+            lockNgByOthers: $('adminEditLock').checked,
+            dates: adminDraftDates
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(data.error || '設定の更新に失敗しました。', true);
+          return;
+        }
+        currentEvent = data;
+        $('adminModal').classList.add('hidden');
+        renderEventView();
+        showToast('管理者設定を更新しました。');
+      } catch {
+        showToast('通信エラーが発生しました。', true);
+      }
+    });
+
+    $('adminDeleteEventBtn').addEventListener('click', async () => {
+      if (!currentEvent) return;
+      if (!confirm('この日程調整イベントを完全に削除してもよろしいですか？')) return;
+      try {
+        const res = await fetch(
+          `/api/events/${encodeURIComponent(currentEvent.id)}/admin?password=${encodeURIComponent(verifiedAdminPassword || '')}`,
+          { method: 'DELETE' }
+        );
+        if (!res.ok) {
+          const data = await res.json();
+          showToast(data.error || '削除に失敗しました。', true);
+          return;
+        }
+        $('adminModal').classList.add('hidden');
+        showToast('イベントを削除しました。');
+        navigateTo('/');
+      } catch {
+        showToast('通信エラーが発生しました。', true);
+      }
     });
 
     $('submitResponseBtn').addEventListener('click', async () => {

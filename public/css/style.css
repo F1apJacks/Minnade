@@ -394,6 +394,18 @@ textarea:focus {
 }
 
 /* Event View */
+.ev-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.ev-actions {
+  flex-shrink: 0;
+}
+
 .ev-badges {
   display: flex;
   flex-wrap: wrap;
@@ -746,6 +758,30 @@ textarea:focus {
   padding: 20px;
   width: 100%;
   max-width: 360px;
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.modal-card-wide {
+  max-width: 520px;
+}
+
+.modal-actions-between {
+  justify-content: space-between;
+}
+
+.modal-actions-right {
+  display: flex;
+  gap: 8px;
+}
+
+input[type="date"] {
+  padding: 7px 9px;
+  border: 1px solid var(--border);
+  background: #fff;
+  color: var(--text);
+  font-family: inherit;
+  font-size: 0.85rem;
 }
 
 .modal-card h3 {

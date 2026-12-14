@@ -1,4 +1,15 @@
 const DAY_OF_WEEK_JA = ['日', '月', '火', '水', '木', '金', '土'];
+let schemaMigrated = false;
+
+async function ensureSchema(db) {
+  if (schemaMigrated) return;
+  try {
+    await db.prepare('ALTER TABLE events ADD COLUMN lock_ng_by_others INTEGER NOT NULL DEFAULT 1').run();
+  } catch {
+    // 既にカラムが存在する場合は無視
+  }
+  schemaMigrated = true;
+}
 
 function jsonResponse(data, status = 200) {
   return new Response(JSON.stringify(data), {
@@ -62,6 +73,7 @@ function formatUtcIsoDate(dt) {
 function buildEventDetailDto(eventRow, participantRows) {
   const timeSlots = JSON.parse(eventRow.time_slots_json || '[]');
   const slots = JSON.parse(eventRow.slots_json || '[]');
+  const lockNgByOthers = eventRow.lock_ng_by_others === undefined ? true : Number(eventRow.lock_ng_by_others) !== 0;
 
   const participants = participantRows.map((p) => ({
     id: p.id,
@@ -105,7 +117,7 @@ function buildEventDetailDto(eventRow, participantRows) {
       maybeCount: maybe,
       ngCount: ng,
       availableCount: ok + maybe,
-      isLockedByNg: ng > 0,
+      isLockedByNg: lockNgByOthers && ng > 0,
       ngParticipantIds: ngIds,
       ngParticipantNames: ngNames,
       isBest: false
@@ -143,6 +155,7 @@ function buildEventDetailDto(eventRow, participantRows) {
     startDate: eventRow.start_date,
     endDate: eventRow.end_date,
     mode: eventRow.mode,
+    lockNgByOthers,
     timeSlots,
     slots,
     participants,
@@ -177,35 +190,10 @@ function getSlotsLockedByNg(participantRows, excludeParticipantId = null) {
 
 async function handleApi(request, env, url) {
   const db = env.DB;
+  await ensureSchema(db);
+
   const path = url.pathname;
   const method = request.method;
-
-  // GET /api/events/recent
-  if (method === 'GET' && path === '/api/events/recent') {
-    const { results } = await db
-      .prepare(`
-        SELECT e.id, e.title, e.start_date, e.end_date, e.mode, e.created_at,
-               COUNT(p.id) AS participant_count
-        FROM events e
-        LEFT JOIN participants p ON p.event_id = e.id
-        GROUP BY e.id
-        ORDER BY e.created_at DESC
-        LIMIT 10
-      `)
-      .all();
-
-    return jsonResponse(
-      (results || []).map((r) => ({
-        id: r.id,
-        title: r.title,
-        startDate: r.start_date,
-        endDate: r.end_date,
-        mode: r.mode,
-        participantCount: Number(r.participant_count || 0),
-        createdAt: r.created_at
-      }))
-    );
-  }
 
   // POST /api/events
   if (method === 'POST' && path === '/api/events') {
@@ -234,6 +222,7 @@ async function handleApi(request, env, url) {
     }
 
     const mode = body.mode === 'time' ? 'time' : 'date';
+    const lockNgByOthers = body.lockNgByOthers === false ? 0 : 1;
     const timeSlots = Array.from(
       new Set((body.timeSlots || []).map((t) => String(t).trim()).filter(Boolean))
     );
@@ -282,8 +271,8 @@ async function handleApi(request, env, url) {
 
     await db
       .prepare(
-        `INSERT INTO events (id, title, description, start_date, end_date, mode, time_slots_json, slots_json, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        `INSERT INTO events (id, title, description, start_date, end_date, mode, time_slots_json, slots_json, lock_ng_by_others, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .bind(
         id,
@@ -294,6 +283,7 @@ async function handleApi(request, env, url) {
         mode,
         JSON.stringify(timeSlots),
         JSON.stringify(slots),
+        lockNgByOthers,
         createdAt
       )
       .run();
@@ -329,6 +319,8 @@ async function handleApi(request, env, url) {
     const eventRow = await db.prepare('SELECT * FROM events WHERE id = ?').bind(eventId).first();
     if (!eventRow) return jsonResponse({ error: '指定されたイベントが見つかりません。' }, 404);
 
+    const lockEnabled = eventRow.lock_ng_by_others === undefined ? true : Number(eventRow.lock_ng_by_others) !== 0;
+
     const { results: existingParticipants } = await db
       .prepare('SELECT * FROM participants WHERE event_id = ?')
       .bind(eventId)
@@ -336,13 +328,13 @@ async function handleApi(request, env, url) {
 
     if ((existingParticipants || []).some((p) => p.name.toLowerCase() === name.toLowerCase())) {
       return jsonResponse(
-        { error: '同じ氏名が既に登録されています。編集する場合は一覧から該当の氏名を選択するか、別の氏名を入力してください。' },
+        { error: '同じ氏名が既に登録されています。変更する場合は表の名前をタップしてください。' },
         409
       );
     }
 
     const validSlotIds = new Set(JSON.parse(eventRow.slots_json || '[]').map((s) => s.id));
-    const lockedByOthers = getSlotsLockedByNg(existingParticipants || [], null);
+    const lockedByOthers = lockEnabled ? getSlotsLockedByNg(existingParticipants || [], null) : new Set();
 
     const sanitizedAnswers = {};
     for (const [slotId, val] of Object.entries(body.answers || {})) {
@@ -350,7 +342,7 @@ async function handleApi(request, env, url) {
       if (val !== 'o' && val !== 'd' && val !== 'x') continue;
       if (lockedByOthers.has(slotId)) {
         return jsonResponse(
-          { error: '既に他の参加者が×を選択している日程は選択できません。画面を更新して最新の状態を確認してください。' },
+          { error: '既に他の参加者が×を選択している日程は選択できません。画面を更新して確認してください。' },
           409
         );
       }
@@ -407,6 +399,8 @@ async function handleApi(request, env, url) {
     const eventRow = await db.prepare('SELECT * FROM events WHERE id = ?').bind(eventId).first();
     if (!eventRow) return jsonResponse({ error: 'イベントが見つかりません。' }, 404);
 
+    const lockEnabled = eventRow.lock_ng_by_others === undefined ? true : Number(eventRow.lock_ng_by_others) !== 0;
+
     const { results: existingParticipants } = await db
       .prepare('SELECT * FROM participants WHERE event_id = ?')
       .bind(eventId)
@@ -427,7 +421,6 @@ async function handleApi(request, env, url) {
       return jsonResponse(detail);
     }
 
-    // PUT
     let body;
     try {
       body = await request.json();
@@ -450,7 +443,7 @@ async function handleApi(request, env, url) {
     }
 
     const validSlotIds = new Set(JSON.parse(eventRow.slots_json || '[]').map((s) => s.id));
-    const lockedByOthers = getSlotsLockedByNg(existingParticipants || [], pid);
+    const lockedByOthers = lockEnabled ? getSlotsLockedByNg(existingParticipants || [], pid) : new Set();
 
     const sanitizedAnswers = {};
     for (const [slotId, val] of Object.entries(body.answers || {})) {
@@ -493,7 +486,6 @@ export default {
       }
     }
 
-    // Static assets + SPA fallback for /e/{id}
     const assetResponse = await env.ASSETS.fetch(request);
     if (assetResponse.status === 404 && !url.pathname.includes('.')) {
       const indexUrl = new URL('/index.html', url.origin);

@@ -7,6 +7,7 @@
   let draftAnswers = {};
   let editingParticipantId = null;
   let verifiedPassword = null;
+  const now = new Date();
   let verifiedAdminPassword = null;
   let adminCalYear = now.getFullYear();
   let adminCalMonth = now.getMonth();
@@ -21,7 +22,6 @@
   let dragPaintVal = 'o';
 
   // Create calendar state
-  const now = new Date();
   let calYear = now.getFullYear();
   let calMonth = now.getMonth();
   let rangeStart = formatIsoDate(now);

@@ -217,7 +217,7 @@
     </div>
   </div>
 
-  <!-- 管理者編集モーダル -->
+  <!-- 管理者編集モーダル（新規作成と同じ全項目を編集可能） -->
   <div id="adminModal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
     <div class="modal-card modal-card-wide">
       <h3>管理者設定・日程の編集</h3>
@@ -227,28 +227,80 @@
           <input type="text" id="adminEditTitle" required maxlength="80" />
         </div>
         <div class="form-group">
-          <label for="adminEditDesc">メモ・補足</label>
-          <textarea id="adminEditDesc" rows="2" maxlength="500"></textarea>
+          <label for="adminEditDesc">メモ・補足（任意）</label>
+          <textarea id="adminEditDesc" rows="2" maxlength="500" placeholder="場所や所要時間、オンラインURLなど"></textarea>
         </div>
+
+        <!-- カレンダーから期間選択 -->
+        <div class="cal-box">
+          <div class="cal-box-header">
+            <label class="no-margin">日程の幅をカレンダーから選択 <span class="required">*</span></label>
+            <span id="adminCalRangeBadge" class="range-badge">期間未選択</span>
+          </div>
+          <div class="cal-nav">
+            <button type="button" id="adminPrevMonthBtn" class="btn btn-outline btn-xs">前月</button>
+            <span id="adminCalMonthTitle" class="cal-month-title">2026年 12月</span>
+            <button type="button" id="adminNextMonthBtn" class="btn btn-outline btn-xs">翌月</button>
+          </div>
+          <div id="adminCalendarGrid" class="cal-grid"></div>
+          <p class="help-text">開始日〜終了日をドラッグ（または開始日・終了日を順にタップ）して期間を変更できます。</p>
+        </div>
+
         <div class="form-group">
-          <label>候補日の追加・削除</label>
-          <div id="adminDateChips" class="chip-list"></div>
-          <div class="add-time-row">
-            <input type="date" id="adminAddDateInput" />
-            <button type="button" id="adminAddDateBtn" class="btn btn-outline btn-sm">日付を追加</button>
+          <label>調整スタイル</label>
+          <div class="mode-selector">
+            <label class="mode-option">
+              <input type="radio" name="adminEventMode" value="date" checked />
+              <div class="mode-card">
+                <strong>日付のみ</strong>
+                <span>1日単位で ○・△・× を選択</span>
+              </div>
+            </label>
+            <label class="mode-option">
+              <input type="radio" name="adminEventMode" value="time" />
+              <div class="mode-card">
+                <strong>時間帯あり</strong>
+                <span>日付と時間枠で ○・△・× を選択</span>
+              </div>
+            </label>
           </div>
         </div>
-        <label class="checkbox-row">
-          <input type="checkbox" id="adminEditLock" />
-          <div>
-            <strong>他の人が「×」を選択した枠を入力不可にする</strong>
+
+        <div id="adminTimeSlotConfig" class="sub-box hidden">
+          <label>時間帯の設定</label>
+          <div class="preset-row">
+            <button type="button" class="btn btn-outline btn-xs admin-preset-btn" data-preset="daytime">日中 (9:00〜18:00)</button>
+            <button type="button" class="btn btn-outline btn-xs admin-preset-btn" data-preset="evening">夜 (18:00〜22:00)</button>
+            <button type="button" class="btn btn-outline btn-xs admin-preset-btn" data-preset="allday">終日 (9:00〜22:00)</button>
+            <button type="button" class="btn btn-outline btn-xs admin-preset-btn" data-preset="blocks">午前 / 午後 / 夜</button>
           </div>
-        </label>
+          <div id="adminTimeSlotChips" class="chip-list"></div>
+          <div class="add-time-row">
+            <input type="text" id="adminCustomTimeInput" placeholder="例: 22:30" maxlength="20" />
+            <button type="button" id="adminAddTimeBtn" class="btn btn-outline btn-sm">追加</button>
+          </div>
+        </div>
+
+        <div class="sub-box">
+          <label class="admin-label">管理者設定</label>
+          <div class="form-group">
+            <label for="adminNewPassword">新しい管理者パスワード（変更する場合のみ入力）</label>
+            <input type="password" id="adminNewPassword" maxlength="40" placeholder="変更しない場合は空欄のまま" />
+          </div>
+          <label class="checkbox-row">
+            <input type="checkbox" id="adminEditLock" />
+            <div>
+              <strong>他の人が「×」を選択した枠を入力不可にする</strong>
+              <span class="help-block">オフにすると、誰かが×を選んだ日程でも他の参加者が○△×を入力できます。</span>
+            </div>
+          </label>
+        </div>
+
         <div class="modal-actions modal-actions-between">
           <button type="button" id="adminDeleteEventBtn" class="btn btn-danger btn-sm">イベントを削除</button>
           <div class="modal-actions-right">
             <button type="button" id="adminCancelBtn" class="btn btn-outline btn-sm">閉じる</button>
-            <button type="submit" class="btn btn-primary btn-sm">設定を保存</button>
+            <button type="submit" class="btn btn-primary btn-sm" id="adminSaveBtn">設定を保存</button>
           </div>
         </div>
       </form>

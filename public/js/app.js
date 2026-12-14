@@ -8,7 +8,13 @@
   let editingParticipantId = null;
   let verifiedPassword = null;
   let verifiedAdminPassword = null;
-  let adminDraftDates = [];
+  let adminCalYear = now.getFullYear();
+  let adminCalMonth = now.getMonth();
+  let adminRangeStart = '';
+  let adminRangeEnd = '';
+  let adminCalDragging = false;
+  let adminCalTapStep = 0;
+  let adminTimeSlots = ['18:00', '19:00', '20:00', '21:00'];
 
   // Drag / Touch swipe state for table
   let isDragging = false;
@@ -140,25 +146,39 @@
   }
 
   window.addEventListener('pointermove', (e) => {
-    if (!calDragging) return;
-    const el = document.elementFromPoint(e.clientX, e.clientY);
-    if (el && el.classList && el.classList.contains('cal-day')) {
-      const iso = el.dataset.iso;
-      if (iso !== rangeEnd) {
-        rangeEnd = iso;
-        calTapStep = 0;
-        renderCalendar();
+    if (calDragging) {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (el && el.classList && el.classList.contains('cal-day') && el.closest('#calendarGrid')) {
+        const iso = el.dataset.iso;
+        if (iso !== rangeEnd) {
+          rangeEnd = iso;
+          calTapStep = 0;
+          renderCalendar();
+        }
+      }
+    }
+    if (adminCalDragging) {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (el && el.classList && el.classList.contains('cal-day') && el.closest('#adminCalendarGrid')) {
+        const iso = el.dataset.iso;
+        if (iso !== adminRangeEnd) {
+          adminRangeEnd = iso;
+          adminCalTapStep = 0;
+          renderAdminCalendar();
+        }
       }
     }
   });
 
   window.addEventListener('pointerup', () => {
     calDragging = false;
+    adminCalDragging = false;
     isDragging = false;
   });
 
   window.addEventListener('pointercancel', () => {
     calDragging = false;
+    adminCalDragging = false;
     isDragging = false;
   });
 
@@ -520,21 +540,60 @@
       $('passwordModal').classList.add('hidden');
     });
 
-    // --- Admin Controls ---
-    function renderAdminDateChips() {
-      const wrap = $('adminDateChips');
+    // --- Admin Controls (Full Create-Parity Editor) ---
+    function renderAdminCalendar() {
+      $('adminCalMonthTitle').textContent = `${adminCalYear}年 ${adminCalMonth + 1}月`;
+      const firstDay = new Date(adminCalYear, adminCalMonth, 1).getDay();
+      const daysInMonth = new Date(adminCalYear, adminCalMonth + 1, 0).getDate();
+      const minIso = adminRangeStart <= adminRangeEnd ? adminRangeStart : adminRangeEnd;
+      const maxIso = adminRangeStart <= adminRangeEnd ? adminRangeEnd : adminRangeStart;
+
+      const grid = $('adminCalendarGrid');
+      let html = ['日', '月', '火', '水', '木', '金', '土']
+        .map((h) => `<div class="cal-dow">${h}</div>`)
+        .join('');
+
+      for (let i = 0; i < firstDay; i++) html += '<div></div>';
+      for (let d = 1; d <= daysInMonth; d++) {
+        const iso = toIso(adminCalYear, adminCalMonth, d);
+        const inRange = iso >= minIso && iso <= maxIso;
+        html += `<button type="button" data-iso="${iso}" class="cal-day ${inRange ? 'in-range' : ''}">${d}</button>`;
+      }
+      grid.innerHTML = html;
+
+      const sDt = new Date(minIso + 'T00:00:00');
+      const eDt = new Date(maxIso + 'T00:00:00');
+      const daysCount = Math.round((eDt - sDt) / 86400000) + 1;
+      $('adminCalRangeBadge').textContent = `${sDt.getMonth() + 1}/${sDt.getDate()} 〜 ${eDt.getMonth() + 1}/${eDt.getDate()}（${daysCount}日間）`;
+
+      grid.querySelectorAll('.cal-day').forEach((btn) => {
+        btn.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          const iso = btn.dataset.iso;
+          adminCalDragging = true;
+          if (adminCalTapStep === 0) {
+            adminRangeStart = iso;
+            adminRangeEnd = iso;
+            adminCalTapStep = 1;
+          } else {
+            adminRangeEnd = iso;
+            adminCalTapStep = 0;
+          }
+          renderAdminCalendar();
+        });
+      });
+    }
+
+    function renderAdminTimeChips() {
+      const wrap = $('adminTimeSlotChips');
       wrap.innerHTML = '';
-      adminDraftDates.forEach((iso, idx) => {
+      adminTimeSlots.forEach((ts, idx) => {
         const chip = document.createElement('span');
         chip.className = 'time-chip';
-        chip.innerHTML = `${escapeHtml(iso)} <button type="button" aria-label="削除">×</button>`;
+        chip.innerHTML = `${escapeHtml(ts)} <button type="button" aria-label="削除">×</button>`;
         chip.querySelector('button').addEventListener('click', () => {
-          if (adminDraftDates.length <= 1) {
-            showToast('最低1つの日程が必要です。', true);
-            return;
-          }
-          adminDraftDates.splice(idx, 1);
-          renderAdminDateChips();
+          adminTimeSlots.splice(idx, 1);
+          renderAdminTimeChips();
         });
         wrap.appendChild(chip);
       });
@@ -544,11 +603,72 @@
       verifiedAdminPassword = adminPw;
       $('adminEditTitle').value = currentEvent.title;
       $('adminEditDesc').value = currentEvent.description || '';
+      $('adminNewPassword').value = '';
       $('adminEditLock').checked = Boolean(currentEvent.lockNgByOthers);
-      adminDraftDates = Array.from(new Set(currentEvent.slots.map((s) => s.date))).sort();
-      renderAdminDateChips();
+
+      adminRangeStart = currentEvent.startDate;
+      adminRangeEnd = currentEvent.endDate;
+      const startDt = new Date(currentEvent.startDate + 'T00:00:00');
+      adminCalYear = startDt.getFullYear();
+      adminCalMonth = startDt.getMonth();
+      adminCalTapStep = 0;
+      renderAdminCalendar();
+
+      const mode = currentEvent.mode === 'time' ? 'time' : 'date';
+      document.querySelectorAll('input[name="adminEventMode"]').forEach((r) => {
+        r.checked = r.value === mode;
+      });
+      adminTimeSlots = currentEvent.timeSlots && currentEvent.timeSlots.length > 0
+        ? [...currentEvent.timeSlots]
+        : ['18:00', '19:00', '20:00', '21:00'];
+      $('adminTimeSlotConfig').classList.toggle('hidden', mode !== 'time');
+      renderAdminTimeChips();
+
       $('adminModal').classList.remove('hidden');
     }
+
+    $('adminPrevMonthBtn').addEventListener('click', () => {
+      adminCalMonth--;
+      if (adminCalMonth < 0) {
+        adminCalMonth = 11;
+        adminCalYear--;
+      }
+      renderAdminCalendar();
+    });
+
+    $('adminNextMonthBtn').addEventListener('click', () => {
+      adminCalMonth++;
+      if (adminCalMonth > 11) {
+        adminCalMonth = 0;
+        adminCalYear++;
+      }
+      renderAdminCalendar();
+    });
+
+    document.querySelectorAll('input[name="adminEventMode"]').forEach((radio) => {
+      radio.addEventListener('change', () => {
+        const mode = document.querySelector('input[name="adminEventMode"]:checked').value;
+        $('adminTimeSlotConfig').classList.toggle('hidden', mode !== 'time');
+      });
+    });
+
+    document.querySelectorAll('.admin-preset-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const key = btn.dataset.preset;
+        adminTimeSlots = [...TIME_PRESETS[key]];
+        renderAdminTimeChips();
+      });
+    });
+
+    $('adminAddTimeBtn').addEventListener('click', () => {
+      const val = $('adminCustomTimeInput').value.trim();
+      if (!val) return;
+      if (!adminTimeSlots.includes(val)) {
+        adminTimeSlots.push(val);
+        renderAdminTimeChips();
+      }
+      $('adminCustomTimeInput').value = '';
+    });
 
     $('openAdminBtn').addEventListener('click', () => {
       if (!currentEvent) return;
@@ -587,17 +707,6 @@
       };
     });
 
-    $('adminAddDateBtn').addEventListener('click', () => {
-      const val = $('adminAddDateInput').value;
-      if (!val) return;
-      if (!adminDraftDates.includes(val)) {
-        adminDraftDates.push(val);
-        adminDraftDates.sort();
-        renderAdminDateChips();
-      }
-      $('adminAddDateInput').value = '';
-    });
-
     $('adminCancelBtn').addEventListener('click', () => {
       $('adminModal').classList.add('hidden');
     });
@@ -605,6 +714,13 @@
     $('adminEditForm').addEventListener('submit', async (e) => {
       e.preventDefault();
       if (!currentEvent) return;
+      const mode = document.querySelector('input[name="adminEventMode"]:checked').value;
+      const startDate = adminRangeStart <= adminRangeEnd ? adminRangeStart : adminRangeEnd;
+      const endDate = adminRangeStart <= adminRangeEnd ? adminRangeEnd : adminRangeStart;
+      const newAdminPassword = $('adminNewPassword').value.trim();
+
+      const btn = $('adminSaveBtn');
+      btn.disabled = true;
       try {
         const res = await fetch(`/api/events/${encodeURIComponent(currentEvent.id)}/admin`, {
           method: 'PUT',
@@ -613,8 +729,12 @@
             password: verifiedAdminPassword || '',
             title: $('adminEditTitle').value.trim(),
             description: $('adminEditDesc').value.trim(),
+            startDate,
+            endDate,
+            mode,
+            timeSlots: mode === 'time' ? adminTimeSlots : [],
             lockNgByOthers: $('adminEditLock').checked,
-            dates: adminDraftDates
+            newAdminPassword
           })
         });
         const data = await res.json();
@@ -623,11 +743,14 @@
           return;
         }
         currentEvent = data;
+        if (newAdminPassword) verifiedAdminPassword = newAdminPassword;
         $('adminModal').classList.add('hidden');
         renderEventView();
         showToast('管理者設定を更新しました。');
       } catch {
         showToast('通信エラーが発生しました。', true);
+      } finally {
+        btn.disabled = false;
       }
     });
 

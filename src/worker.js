@@ -368,14 +368,41 @@ async function handleApi(request, env, url) {
 
     const desc = body.description && body.description.trim() ? body.description.trim() : null;
     const lockNgByOthers = body.lockNgByOthers === false ? 0 : 1;
-    const mode = eventRow.mode;
+    const mode = body.mode === 'time' ? 'time' : 'date';
     const existingTimeSlots = JSON.parse(eventRow.time_slots_json || '[]');
-    const timeSlots = Array.isArray(body.timeSlots) && body.timeSlots.length > 0
-      ? Array.from(new Set(body.timeSlots.map((t) => String(t).trim()).filter(Boolean)))
-      : existingTimeSlots;
+    const timeSlots = mode === 'time'
+      ? Array.from(new Set((Array.isArray(body.timeSlots) ? body.timeSlots : existingTimeSlots).map((t) => String(t).trim()).filter(Boolean)))
+      : [];
 
-    const rawDates = Array.isArray(body.dates) ? body.dates : [];
-    const { uniqueDates, slots } = buildSlotsFromDatesAndTimes(rawDates, mode, timeSlots);
+    if (mode === 'time' && timeSlots.length === 0) {
+      return jsonResponse({ error: '時間帯モードでは1つ以上の時間枠を選択してください。' }, 400);
+    }
+
+    let isoDates = [];
+    if (body.startDate && body.endDate) {
+      const startDt = parseIsoDateUtc(body.startDate);
+      const endDt = parseIsoDateUtc(body.endDate);
+      if (!startDt || !endDt) {
+        return jsonResponse({ error: '開始日と終了日を正しく選択してください。' }, 400);
+      }
+      if (endDt < startDt) {
+        return jsonResponse({ error: '終了日は開始日以降の日付を選択してください。' }, 400);
+      }
+      const dayCount = Math.round((endDt - startDt) / 86400000) + 1;
+      if (dayCount > 62) {
+        return jsonResponse({ error: '日程の幅は最大62日間までです。' }, 400);
+      }
+      const excluded = new Set(body.excludedDates || []);
+      for (let i = 0; i < dayCount; i++) {
+        const dt = new Date(startDt.getTime() + i * 86400000);
+        const iso = formatUtcIsoDate(dt);
+        if (!excluded.has(iso)) isoDates.push(iso);
+      }
+    } else if (Array.isArray(body.dates)) {
+      isoDates = body.dates;
+    }
+
+    const { uniqueDates, slots } = buildSlotsFromDatesAndTimes(isoDates, mode, timeSlots);
     if (slots.length === 0) {
       return jsonResponse({ error: '1つ以上の有効な日程を残してください。' }, 400);
     }
@@ -383,10 +410,18 @@ async function handleApi(request, env, url) {
     const startDate = uniqueDates[0];
     const endDate = uniqueDates[uniqueDates.length - 1];
 
+    let adminHash = eventRow.admin_password_hash;
+    let adminSalt = eventRow.admin_salt;
+    const newAdminPw = (body.newAdminPassword || '').trim();
+    if (newAdminPw) {
+      adminSalt = generateSalt();
+      adminHash = await hashPassword(newAdminPw, adminSalt);
+    }
+
     await db
       .prepare(
         `UPDATE events
-         SET title = ?, description = ?, start_date = ?, end_date = ?, time_slots_json = ?, slots_json = ?, lock_ng_by_others = ?
+         SET title = ?, description = ?, start_date = ?, end_date = ?, mode = ?, time_slots_json = ?, slots_json = ?, lock_ng_by_others = ?, admin_password_hash = ?, admin_salt = ?
          WHERE id = ?`
       )
       .bind(
@@ -394,9 +429,12 @@ async function handleApi(request, env, url) {
         desc,
         startDate,
         endDate,
+        mode,
         JSON.stringify(timeSlots),
         JSON.stringify(slots),
         lockNgByOthers,
+        adminHash,
+        adminSalt,
         eventId
       )
       .run();

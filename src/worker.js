@@ -216,9 +216,9 @@ function getSlotsLockedByNg(participantRows, excludeParticipantId = null) {
 }
 
 async function verifyAdminPassword(eventRow, password) {
-  if (!eventRow.admin_password_hash) return true; // 旧イベント互換
+  if (!eventRow.admin_password_hash || !eventRow.admin_salt) return false;
   if (!password) return false;
-  const actual = await hashPassword(password, eventRow.admin_salt || '');
+  const actual = await hashPassword(password, eventRow.admin_salt);
   return timingSafeEqual(actual, eventRow.admin_password_hash);
 }
 
@@ -241,7 +241,7 @@ async function handleApi(request, env, url) {
     const title = (body.title || '').trim();
     if (!title) return jsonResponse({ error: 'イベント名を入力してください。' }, 400);
 
-    const adminPassword = body.adminPassword || '';
+    const adminPassword = (body.adminPassword || '').trim();
     if (!adminPassword) return jsonResponse({ error: '管理者パスワードを設定してください。' }, 400);
 
     const startDt = parseIsoDateUtc(body.startDate);
@@ -383,18 +383,10 @@ async function handleApi(request, env, url) {
     const startDate = uniqueDates[0];
     const endDate = uniqueDates[uniqueDates.length - 1];
 
-    // もし旧イベントで管理者パスワード未設定だった場合、今回入力があれば保存
-    let adminHash = eventRow.admin_password_hash;
-    let adminSalt = eventRow.admin_salt;
-    if (!adminHash && body.newAdminPassword) {
-      adminSalt = generateSalt();
-      adminHash = await hashPassword(body.newAdminPassword, adminSalt);
-    }
-
     await db
       .prepare(
         `UPDATE events
-         SET title = ?, description = ?, start_date = ?, end_date = ?, time_slots_json = ?, slots_json = ?, lock_ng_by_others = ?, admin_password_hash = ?, admin_salt = ?
+         SET title = ?, description = ?, start_date = ?, end_date = ?, time_slots_json = ?, slots_json = ?, lock_ng_by_others = ?
          WHERE id = ?`
       )
       .bind(
@@ -405,8 +397,6 @@ async function handleApi(request, env, url) {
         JSON.stringify(timeSlots),
         JSON.stringify(slots),
         lockNgByOthers,
-        adminHash || null,
-        adminSalt || null,
         eventId
       )
       .run();

@@ -553,7 +553,7 @@
     $('openAdminBtn').addEventListener('click', () => {
       if (!currentEvent) return;
       if (!currentEvent.hasAdminPassword) {
-        openAdminEditModal('');
+        showToast('このイベントには管理者パスワードが設定されていないため、管理画面はロックされています。', true);
         return;
       }
       const modal = $('passwordModal');
